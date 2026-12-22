@@ -14,23 +14,19 @@
   },
   "scripts": {
     "test": "DB_FILE_NAME='' bun test --dots",
-    "format": "oxfmt",
-    "lint": "oxlint",
+    "format": "bun fmt",
     "dev": "NODE_ENV=development bun run ./src/index.ts",
     "build": "NODE_ENV=production bun build --minify --compile ./src/index.ts --outfile=dist/bot --target=bun-linux-arm64"
   },
   "dependencies": {
     "@grammyjs/runner": "2.0.3",
     "drizzle-orm": "0.45.4",
-    "grammy": "1.46.0",
+    "grammy": "1.48.0",
     "minizod": "0.2.1"
   },
   "devDependencies": {
     "@gameroman/config": "0.3.0",
-    "@types/bun": "1.4.4",
-    "oxfmt": "0.75.0",
-    "oxlint": "1.90.0",
-    "oxlint-tsgolint": "7.0.2005",
+    "@types/bun": "1.5.0",
     "typescript": "7.1.2"
   }
 }
