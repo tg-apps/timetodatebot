@@ -58,7 +58,7 @@ exports[`handle_start should reply with help message 1`] = `
 /birthday \\- День рождения
 
 /date \\- Любая дата
-/customdate \\- Установить свою дату
+/customdate \\- Мои даты
 
 /help \\- Помощь
 
@@ -75,7 +75,7 @@ exports[`handle_help should reply with help message 1`] = `
 /birthday \\- День рождения
 
 /date \\- Любая дата
-/customdate \\- Установить свою дату
+/customdate \\- Мои даты
 
 /help \\- Помощь
 

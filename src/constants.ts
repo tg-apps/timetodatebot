@@ -6,7 +6,7 @@ const COMMAND_LIST = `\
 /birthday - День рождения
 
 /date - Любая дата
-/customdate - Установить свою дату
+/customdate - Мои даты
 
 /help - Помощь
 ` as const;

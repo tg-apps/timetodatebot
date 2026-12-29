@@ -36,4 +36,8 @@ export {
 
 export { handle_birthday } from "./birthday";
 export { handle_date } from "./date";
-export { handle_customdate } from "./customdate";
+export {
+  handle_customdate,
+  handle_customdate_callback,
+  handle_customdate_text,
+} from "./customdate";
