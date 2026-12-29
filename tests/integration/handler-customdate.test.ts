@@ -28,12 +28,14 @@ describe("handle_customdate", () => {
         replyPayloads.push({ text, options });
       }),
       from: { id: 500 },
+      chat: { id: 777 },
       match: "",
     }) as unknown as CommandContext<Context> & { from: User };
 
   const callbackContext = (data: string) =>
     ({
-      callbackQuery: { data },
+      callbackQuery: { data, message: { chat: { id: 777 } } },
+      chat: { id: 777 },
       reply: mock(async (text: string, options?: Record<string, unknown>) => {
         replyPayloads.push({ text, options });
       }),
@@ -54,6 +56,7 @@ describe("handle_customdate", () => {
         replyPayloads.push({ text, options });
       }),
       message: { text },
+      chat: { id: 777 },
       from: { id: 500 },
     }) as unknown as Context & { from: User; message: { text: string } };
 
@@ -114,6 +117,20 @@ describe("handle_customdate", () => {
     });
     expect(rows).toHaveLength(1);
     expect(rows[0]!.name).toBe("Лето");
+  });
+
+  it("preserves underscores in custom date names", async () => {
+    const handled = await handle_customdate_text(textContext("1 6 my_name"));
+    // no pending action, so should be ignored
+    expect(handled).toBe(false);
+
+    await handle_customdate_callback(callbackContext("cd:add"));
+    const handled2 = await handle_customdate_text(textContext("1 6 my_name"));
+    expect(handled2).toBe(true);
+    const rows = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    expect(rows[0]!.name).toBe("my_name");
   });
 
   it("supports edit and delete flows", async () => {

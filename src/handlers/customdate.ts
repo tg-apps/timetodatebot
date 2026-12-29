@@ -18,7 +18,11 @@ type CustomDate = {
 
 type PendingAction = { type: "add" } | { type: "edit"; id: number };
 
-const pendingActions = new Map<number, PendingAction>();
+const pendingActions = new Map<string, PendingAction>();
+
+function pendingKey(chatId: number, userId: number) {
+  return `${chatId}:${userId}`;
+}
 
 function formatDate(date: {
   day: number;
@@ -35,6 +39,19 @@ function dateLabel(date: CustomDate) {
   return date.name ? `${date.name} — ${base}` : base;
 }
 
+function sliceAfterTokens(input: string, count: number): string {
+  let seen = 0;
+  let i = 0;
+  const isSep = (c: string) => /\s|_/.test(c);
+  while (i < input.length && seen < count) {
+    while (i < input.length && isSep(input[i]!)) i++;
+    if (i >= input.length) break;
+    while (i < input.length && !isSep(input[i]!)) i++;
+    seen++;
+  }
+  return input.slice(i).trim();
+}
+
 function parseDateInput(input: string):
   | {
       ok: true;
@@ -44,7 +61,8 @@ function parseDateInput(input: string):
   const trimmed = input.trim();
   if (!trimmed) return { ok: false };
 
-  // Try: DD MM [YYYY] [name...]
+  // Numeric date prefix: DD MM [YYYY]. Spaces/underscores separate numeric tokens.
+  // Preserve underscores/spaces in the optional name by slicing the original input.
   const parts = trimmed.replaceAll("_", " ").split(/\s+/).filter(Boolean);
   const numeric: number[] = [];
   let nameStart = 0;
@@ -61,7 +79,7 @@ function parseDateInput(input: string):
   if (numeric.length === 2) {
     const day = numeric[0]!;
     const month = numeric[1]!;
-    const name = parts.slice(nameStart).join(" ").trim() || undefined;
+    const name = sliceAfterTokens(trimmed, nameStart) || undefined;
     if (!isValidDate(day, month)) return { ok: false };
     return { ok: true, data: { day, month, name } };
   }
@@ -69,7 +87,7 @@ function parseDateInput(input: string):
     const day = numeric[0]!;
     const month = numeric[1]!;
     const year = numeric[2]!;
-    const name = parts.slice(nameStart).join(" ").trim() || undefined;
+    const name = sliceAfterTokens(trimmed, nameStart) || undefined;
     if (!isValidDate(day, month, year)) return { ok: false };
     return { ok: true, data: { day, month, year, name } };
   }
@@ -136,12 +154,12 @@ async function listText(userId: number) {
   const dates = await getUserDates(userId);
   if (dates.length === 0) {
     return {
-      text: "У тебя пока нет сохранённых дат.\n\nНажми «Добавить дату» или отправь команду:\n`/customdate 31 12` или `/customdate 31 12 2030 Название`",
+      text: "У тебя пока нет сохранённых дат\\.\n\nНажми «Добавить дату» или отправь команду:\n`/customdate 31 12` или `/customdate 31 12 2030 Название`",
       keyboard: new InlineKeyboard().text("➕ Добавить дату", "cd:add"),
     };
   }
   return {
-    text: "Твои сохранённые даты:\n\nВыбери дату, чтобы посмотреть сколько до неё осталось, изменить или удалить.",
+    text: "Твои сохранённые даты:\n\nВыбери дату, чтобы посмотреть сколько до неё осталось, изменить или удалить\\.",
     keyboard: listKeyboard(dates),
   };
 }
@@ -150,7 +168,8 @@ export async function handle_customdate(
   context: CommandContext<Context> & { from: User },
 ) {
   const userId = context.from.id;
-  pendingActions.delete(userId);
+  const chatId = context.chat.id;
+  pendingActions.delete(pendingKey(chatId, userId));
   const input = context.match.trim();
 
   // Backward-compatible quick add: /customdate 31 12 [2030] [name...]
@@ -158,7 +177,7 @@ export async function handle_customdate(
     const parsed = parseDateInput(input);
     if (!parsed.ok) {
       await context.reply(
-        "Пример использования команды\n`/customdate 31 12`\n`/customdate 31 12 2030`\n`/customdate 31 12 2030 День события`\n\nИли отправь `/customdate` без аргументов, чтобы управлять датами кнопками.",
+        "Пример использования команды\n`/customdate 31 12`\n`/customdate 31 12 2030`\n`/customdate 31 12 2030 День события`\n\nИли отправь `/customdate` без аргументов, чтобы управлять датами кнопками\\.",
         { parse_mode: "MarkdownV2" },
       );
       return;
@@ -175,13 +194,10 @@ export async function handle_customdate(
 
     const formattedDate = formatDate({ day, month, year });
     const label = name
-      ? `${name} \\(\`${formattedDate}\`\\)`
+      ? `${escapeMd(name)} \\(\`${formattedDate}\`\\)`
       : `\`${formattedDate}\``;
     const view = await listText(userId);
-    await context.reply(`Дата сохранена: ${label}`, {
-      parse_mode: "MarkdownV2",
-    });
-    await context.reply(view.text, {
+    await context.reply(`Дата сохранена: ${label}\n\n${view.text}`, {
       parse_mode: "MarkdownV2",
       reply_markup: view.keyboard,
     });
@@ -198,7 +214,13 @@ export async function handle_customdate(
 export async function handle_customdate_callback(
   context: CallbackQueryContext<Context>,
 ) {
+  const chatId = context.chat?.id ?? context.callbackQuery.message?.chat.id;
   const userId = context.from.id;
+  if (chatId === undefined) {
+    await context.answerCallbackQuery();
+    return;
+  }
+  const key = pendingKey(chatId, userId);
   const data = context.callbackQuery.data;
   if (!data.startsWith("cd:")) return;
 
@@ -211,7 +233,7 @@ export async function handle_customdate_callback(
   };
 
   if (data === "cd:list") {
-    pendingActions.delete(userId);
+    pendingActions.delete(key);
     const view = await listText(userId);
     await context
       .editMessageText(view.text, {
@@ -229,18 +251,24 @@ export async function handle_customdate_callback(
   }
 
   if (data === "cd:add") {
-    pendingActions.set(userId, { type: "add" });
-    await context
-      .editMessageText(
-        "Отправь дату сообщением в формате:\n`ДД ММ`\n`ДД ММ ГГГГ`\n`ДД ММ ГГГГ Название`\n\nНапример: `31 12 2030 Новый проект`",
-        { parse_mode: "MarkdownV2", reply_markup: cancelKeyboard() },
-      )
-      .catch(async () => {
-        await context.reply(
-          "Отправь дату сообщением в формате:\n`ДД ММ`\n`ДД ММ ГГГГ`\n`ДД ММ ГГГГ Название`\n\nНапример: `31 12 2030 Новый проект`",
-          { parse_mode: "MarkdownV2", reply_markup: cancelKeyboard() },
-        );
-      });
+    const prompt =
+      "Отправь дату сообщением в формате:\n`ДД ММ`\n`ДД ММ ГГГГ`\n`ДД ММ ГГГГ Название`\n\nНапример: `31 12 2030 Новый проект`";
+    try {
+      await context
+        .editMessageText(prompt, {
+          parse_mode: "MarkdownV2",
+          reply_markup: cancelKeyboard(),
+        })
+        .catch(async () => {
+          await context.reply(prompt, {
+            parse_mode: "MarkdownV2",
+            reply_markup: cancelKeyboard(),
+          });
+        });
+      pendingActions.set(key, { type: "add" });
+    } catch {
+      pendingActions.delete(key);
+    }
     await answer();
     return;
   }
@@ -264,7 +292,7 @@ export async function handle_customdate_callback(
       day: date.day,
       month: date.month,
       year: date.year,
-      text: date.name ? date.name : "твоей даты",
+      text: date.name ? escapeMd(date.name) : "твоей даты",
     });
     const header = `*${escapeMd(dateLabel(date))}*`;
     await context
@@ -290,20 +318,25 @@ export async function handle_customdate_callback(
       await answer("Дата не найдена");
       return;
     }
-    pendingActions.set(userId, { type: "edit", id });
-    await context
-      .editMessageText(
-        `Редактирование: *${escapeMd(dateLabel(date))}*\n\nОтправь новую дату сообщением в формате:\n` +
-          "`ДД ММ`\n`ДД ММ ГГГГ`\n`ДД ММ ГГГГ Название`",
-        { parse_mode: "MarkdownV2", reply_markup: cancelKeyboard() },
-      )
-      .catch(async () => {
-        await context.reply(
-          `Редактирование: *${escapeMd(dateLabel(date))}*\n\nОтправь новую дату сообщением в формате:\n` +
-            "`ДД ММ`\n`ДД ММ ГГГГ`\n`ДД ММ ГГГГ Название`",
-          { parse_mode: "MarkdownV2", reply_markup: cancelKeyboard() },
-        );
-      });
+    const prompt =
+      `Редактирование: *${escapeMd(dateLabel(date))}*\n\nОтправь новую дату сообщением в формате:\n` +
+      "`ДД ММ`\n`ДД ММ ГГГГ`\n`ДД ММ ГГГГ Название`";
+    try {
+      await context
+        .editMessageText(prompt, {
+          parse_mode: "MarkdownV2",
+          reply_markup: cancelKeyboard(),
+        })
+        .catch(async () => {
+          await context.reply(prompt, {
+            parse_mode: "MarkdownV2",
+            reply_markup: cancelKeyboard(),
+          });
+        });
+      pendingActions.set(key, { type: "edit", id });
+    } catch {
+      pendingActions.delete(key);
+    }
     await answer();
     return;
   }
@@ -334,12 +367,12 @@ export async function handle_customdate_callback(
       .where(and(eq(customDates.id, id), eq(customDates.userId, userId)));
     const view = await listText(userId);
     await context
-      .editMessageText(`Дата удалена.\n\n${view.text}`, {
+      .editMessageText(`Дата удалена\\.\n\n${view.text}`, {
         parse_mode: "MarkdownV2",
         reply_markup: view.keyboard,
       })
       .catch(async () => {
-        await context.reply(`Дата удалена.\n\n${view.text}`, {
+        await context.reply(`Дата удалена\\.\n\n${view.text}`, {
           parse_mode: "MarkdownV2",
           reply_markup: view.keyboard,
         });
@@ -356,28 +389,31 @@ export async function handle_customdate_text(
 ): Promise<boolean> {
   const from = context.from;
   const message = context.message;
+  const chat = context.chat;
   if (
     !from ||
+    !chat ||
     !message ||
     !("text" in message) ||
     typeof message.text !== "string"
   )
     return false;
   const userId = from.id;
-  const pending = pendingActions.get(userId);
+  const key = pendingKey(chat.id, userId);
+  const pending = pendingActions.get(key);
   if (!pending) return false;
 
   const text = message.text.trim();
   if (text.startsWith("/")) {
     // let commands take over; clear pending to avoid confusion
-    pendingActions.delete(userId);
+    pendingActions.delete(key);
     return false;
   }
 
   const parsed = parseDateInput(text);
   if (!parsed.ok) {
     await context.reply(
-      "Не понял дату. Отправь в формате:\n`ДД ММ`\n`ДД ММ ГГГГ`\n`ДД ММ ГГГГ Название`\n\nИли нажми «Отмена».",
+      "Не понял дату\\. Отправь в формате:\n`ДД ММ`\n`ДД ММ ГГГГ`\n`ДД ММ ГГГГ Название`\n\nИли нажми «Отмена»\\.",
       { parse_mode: "MarkdownV2", reply_markup: cancelKeyboard() },
     );
     return true;
@@ -386,14 +422,21 @@ export async function handle_customdate_text(
   const { day, month, year, name } = parsed.data;
 
   if (pending.type === "add") {
-    await db.insert(customDates).values({
-      userId,
-      day,
-      month,
-      year: year ?? null,
-      name: name ?? null,
-    });
-    pendingActions.delete(userId);
+    // Claim before awaiting insert to avoid duplicate inserts from concurrent updates.
+    pendingActions.delete(key);
+    try {
+      await db.insert(customDates).values({
+        userId,
+        day,
+        month,
+        year: year ?? null,
+        name: name ?? null,
+      });
+    } catch (error) {
+      // Allow retry if the insert failed before completion.
+      pendingActions.set(key, pending);
+      throw error;
+    }
     const formattedDate = formatDate({ day, month, year });
     const label = name
       ? `${escapeMd(name)} \\(\`${formattedDate}\`\\)`
@@ -409,20 +452,28 @@ export async function handle_customdate_text(
   // edit
   const existing = await getUserDate(userId, pending.id);
   if (!existing) {
-    pendingActions.delete(userId);
+    pendingActions.delete(key);
     const view = await listText(userId);
-    await context.reply(`Дата не найдена.\n\n${view.text}`, {
+    await context.reply(`Дата не найдена\\.\n\n${view.text}`, {
       parse_mode: "MarkdownV2",
       reply_markup: view.keyboard,
     });
     return true;
   }
 
-  await db
-    .update(customDates)
-    .set({ day, month, year: year ?? null, name: name ?? null })
-    .where(and(eq(customDates.id, pending.id), eq(customDates.userId, userId)));
-  pendingActions.delete(userId);
+  // Claim before awaiting update to avoid duplicate concurrent updates.
+  pendingActions.delete(key);
+  try {
+    await db
+      .update(customDates)
+      .set({ day, month, year: year ?? null, name: name ?? null })
+      .where(
+        and(eq(customDates.id, pending.id), eq(customDates.userId, userId)),
+      );
+  } catch (error) {
+    pendingActions.set(key, pending);
+    throw error;
+  }
   const updated = await getUserDate(userId, pending.id);
   const view = await listText(userId);
   const label = updated
