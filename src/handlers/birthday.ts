@@ -69,5 +69,5 @@ export async function handle_birthday(
   const response = await getBirthdayResponseFromInput(context.match, {
     userId,
   });
-  await context.reply(response, { parse_mode: "MarkdownV2" });
+  await context.replyWithRichMessage({ markdown: response });
 }

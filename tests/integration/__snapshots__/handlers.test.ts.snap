@@ -49,35 +49,35 @@ exports[`handle_summer should reply with countdown to summer 1`] = `
 `;
 
 exports[`handle_start should reply with help message 1`] = `
-"*Список команд*
+"**Список команд**
 
-/newyear \\- Новый год
-/christmas \\- Рождество
-/summer \\- Лето
+/newyear - Новый год
+/christmas - Рождество
+/summer - Лето
 
-/birthday \\- День рождения
+/birthday - День рождения
 
-/date \\- Любая дата
-/customdate \\- Мои даты
+/date - Любая дата
+/customdate - Мои даты
 
-/help \\- Помощь
+/help - Помощь
 
 "
 `;
 
 exports[`handle_help should reply with help message 1`] = `
-"*Список команд*
+"**Список команд**
 
-/newyear \\- Новый год
-/christmas \\- Рождество
-/summer \\- Лето
+/newyear - Новый год
+/christmas - Рождество
+/summer - Лето
 
-/birthday \\- День рождения
+/birthday - День рождения
 
-/date \\- Любая дата
-/customdate \\- Мои даты
+/date - Любая дата
+/customdate - Мои даты
 
-/help \\- Помощь
+/help - Помощь
 
 "
 `;

@@ -11,8 +11,8 @@ describe("handle_birthday", () => {
   let capturedReply: string | undefined;
 
   const mockContext = {
-    reply: mock(async (text: string) => {
-      capturedReply = text;
+    replyWithRichMessage: mock(async (rich: { markdown: string }) => {
+      capturedReply = rich.markdown;
     }),
     from: { id: 99 },
   } as unknown as CommandContext<Context> & { from: User };

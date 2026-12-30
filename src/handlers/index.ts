@@ -4,26 +4,26 @@ import { HELP_MESSAGE } from "#constants";
 import { getTimeUntilDate } from "#utils";
 
 async function handle_start(context: CommandContext<Context>) {
-  await context.reply(HELP_MESSAGE, { parse_mode: "MarkdownV2" });
+  await context.replyWithRichMessage({ markdown: HELP_MESSAGE });
 }
 
 async function handle_help(context: CommandContext<Context>) {
-  await context.reply(HELP_MESSAGE, { parse_mode: "MarkdownV2" });
+  await context.replyWithRichMessage({ markdown: HELP_MESSAGE });
 }
 
 async function handle_newyear(context: CommandContext<Context>) {
   const response = getTimeUntilDate({ day: 1, month: 1, text: "Нового года" });
-  await context.reply(response, { parse_mode: "MarkdownV2" });
+  await context.replyWithRichMessage({ markdown: response });
 }
 
 async function handle_christmas(context: CommandContext<Context>) {
   const response = getTimeUntilDate({ day: 7, month: 1, text: "Рождества" });
-  await context.reply(response, { parse_mode: "MarkdownV2" });
+  await context.replyWithRichMessage({ markdown: response });
 }
 
 async function handle_summer(context: CommandContext<Context>) {
   const response = getTimeUntilDate({ day: 1, month: 6, text: "лета" });
-  await context.reply(response, { parse_mode: "MarkdownV2" });
+  await context.replyWithRichMessage({ markdown: response });
 }
 
 export {

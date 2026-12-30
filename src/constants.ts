@@ -11,12 +11,10 @@ const COMMAND_LIST = `\
 /help - Помощь
 ` as const;
 
-const ESCAPED_COMMAND_LIST = COMMAND_LIST.replaceAll("-", "\\-");
-
 const HELP_MESSAGE = `\
-*Список команд*
+**Список команд**
 
-${ESCAPED_COMMAND_LIST}
+${COMMAND_LIST}
 ` as const;
 
 export { HELP_MESSAGE };

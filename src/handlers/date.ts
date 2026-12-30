@@ -22,5 +22,5 @@ export function getDateResponseFromContext(input: string) {
 
 export async function handle_date(context: CommandContext<Context>) {
   const response = getDateResponseFromContext(context.match);
-  await context.reply(response, { parse_mode: "MarkdownV2" });
+  await context.replyWithRichMessage({ markdown: response });
 }

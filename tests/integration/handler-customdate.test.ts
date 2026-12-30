@@ -22,11 +22,23 @@ describe("handle_customdate", () => {
     [];
   let answered: Array<string | undefined> = [];
 
+  async function richReply(
+    rich: { markdown: string },
+    options?: Record<string, unknown>,
+  ) {
+    replyPayloads.push({ text: rich.markdown, options });
+  }
+
+  async function richEdit(
+    rich: { markdown: string },
+    options?: Record<string, unknown>,
+  ) {
+    editPayloads.push({ text: rich.markdown, options });
+  }
+
   const commandContext = () =>
     ({
-      reply: mock(async (text: string, options?: Record<string, unknown>) => {
-        replyPayloads.push({ text, options });
-      }),
+      replyWithRichMessage: mock(richReply),
       from: { id: 500 },
       chat: { id: 777 },
       match: "",
@@ -36,14 +48,8 @@ describe("handle_customdate", () => {
     ({
       callbackQuery: { data, message: { chat: { id: 777 } } },
       chat: { id: 777 },
-      reply: mock(async (text: string, options?: Record<string, unknown>) => {
-        replyPayloads.push({ text, options });
-      }),
-      editMessageText: mock(
-        async (text: string, options?: Record<string, unknown>) => {
-          editPayloads.push({ text, options });
-        },
-      ),
+      replyWithRichMessage: mock(richReply),
+      editMessageText: mock(richEdit),
       answerCallbackQuery: mock(async (text?: string) => {
         answered.push(text);
       }),
@@ -52,9 +58,7 @@ describe("handle_customdate", () => {
 
   const textContext = (text: string) =>
     ({
-      reply: mock(async (text: string, options?: Record<string, unknown>) => {
-        replyPayloads.push({ text, options });
-      }),
+      replyWithRichMessage: mock(richReply),
       message: { text },
       chat: { id: 777 },
       from: { id: 500 },
@@ -186,5 +190,145 @@ describe("handle_customdate", () => {
       where: (t, { eq }) => eq(t.userId, 500),
     });
     expect(rows).toHaveLength(0);
+  });
+
+  it("shows a refresh button in the date view and refreshes the countdown", async () => {
+    await db
+      .insert(customDates)
+      .values({ userId: 500, day: 1, month: 1, year: 2030, name: "Событие" });
+    const [row] = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    if (!row) throw new Error("missing row");
+
+    await handle_customdate_callback(callbackContext(`cd:view:${row.id}`));
+    const first = editPayloads.at(-1);
+    if (!first) throw new Error("missing view");
+    expect(first.text).toContain("Событие");
+    const keyboard = first["options"]?.["reply_markup"] as {
+      inline_keyboard: Array<Array<{ text: string; callback_data: string }>>;
+    };
+    expect(
+      keyboard.inline_keyboard
+        .flat()
+        .some((b) => b.callback_data === `cd:refresh:${row.id}`),
+    ).toBe(true);
+
+    setNow(Temporal.ZonedDateTime.from("2026-04-16T00:00:00[UTC]"));
+    await handle_customdate_callback(callbackContext(`cd:refresh:${row.id}`));
+    const second = editPayloads.at(-1);
+    if (!second) throw new Error("missing refreshed view");
+    expect(second.text).not.toBe(first.text);
+    expect(second.text).toContain("Событие");
+  });
+
+  it("rejects names longer than the limit in all input flows", async () => {
+    const longName = "x".repeat(49);
+    const cmdCtx = commandContext();
+    cmdCtx.match = `31 12 2030 ${longName}`;
+    await handle_customdate(cmdCtx);
+    expect(replyPayloads[0]!.text).toContain("слишком длинное");
+
+    await handle_customdate_callback(callbackContext("cd:add"));
+    const handled = await handle_customdate_text(
+      textContext(`31 12 2030 ${longName}`),
+    );
+    expect(handled).toBe(true);
+    expect(replyPayloads.at(-1)!.text).toContain("слишком длинное");
+
+    const rows = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    expect(rows).toHaveLength(0);
+  });
+
+  it("clears pending add when the prompt cannot be delivered", async () => {
+    const failingContext = callbackContext("cd:add");
+    failingContext.editMessageText = mock(async () => {
+      throw new Error("edit failed");
+    });
+    failingContext.replyWithRichMessage = mock(async () => {
+      throw new Error("reply failed");
+    });
+
+    await handle_customdate_callback(failingContext);
+    const handled = await handle_customdate_text(textContext("1 6 Лето"));
+    expect(handled).toBe(false);
+    const rows = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    expect(rows).toHaveLength(0);
+  });
+
+  it("does not reinstate pending input cancelled while the prompt was pending", async () => {
+    let rejectEdit: ((error: Error) => void) | undefined;
+    const slowContext = callbackContext("cd:add");
+    slowContext.editMessageText = mock(async () => {
+      await new Promise<void>((_, reject) => {
+        rejectEdit = reject;
+      });
+      return true as const;
+    });
+    slowContext.replyWithRichMessage = mock(async () => {
+      throw new Error("reply failed");
+    });
+
+    const promptPromise = handle_customdate_callback(slowContext);
+    // Cancel pending input with /customdate before the prompt resolves.
+    await handle_customdate(commandContext());
+    rejectEdit?.(new Error("edit failed"));
+    await promptPromise;
+
+    const handled = await handle_customdate_text(textContext("1 6 Лето"));
+    expect(handled).toBe(false);
+    const rows = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    expect(rows).toHaveLength(0);
+  });
+
+  it("claims a pending edit before awaiting the database", async () => {
+    await db
+      .insert(customDates)
+      .values({ userId: 500, day: 1, month: 1, year: 2030, name: "Старое" });
+    const [row] = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    if (!row) throw new Error("missing row");
+
+    await handle_customdate_callback(callbackContext(`cd:edit:${row.id}`));
+    const [first, second] = await Promise.all([
+      handle_customdate_text(textContext("2 2 2031 Первое")),
+      handle_customdate_text(textContext("3 3 2032 Второе")),
+    ]);
+    expect(first).toBe(true);
+    expect(second).toBe(false);
+
+    const updated = await db.query.customDates.findFirst({
+      where: (t, { eq }) => eq(t.id, row.id),
+    });
+    expect(updated?.name).toBe("Первое");
+    expect(updated?.day).toBe(2);
+  });
+
+  it("escapes special Markdown characters in custom date names", async () => {
+    const name = "Release *v1* [x] <tag>";
+    const cmdCtx = commandContext();
+    cmdCtx.match = `31 12 2030 ${name}`;
+    await handle_customdate(cmdCtx);
+    expect(replyPayloads[0]!.text).toContain(
+      "Release \\*v1\\* \\[x\\] \\<tag\\>",
+    );
+
+    const [row] = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    if (!row) throw new Error("missing row");
+    await handle_customdate_callback(callbackContext(`cd:view:${row.id}`));
+    const view = editPayloads.at(-1);
+    if (!view) throw new Error("missing view");
+    expect(view.text).toContain(
+      "До Release \\*v1\\* \\[x\\] \\<tag\\> осталось",
+    );
   });
 });
