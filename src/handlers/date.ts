@@ -13,7 +13,7 @@ export function getDateResponseFromContext(input: string) {
     input,
   });
   if (!args.success) {
-    return "Пример использования команды\n`/date 31 12`";
+    return "Пример использования команды  \n`/date 31 12`";
   }
   const [day, month, year] = args.data;
   const response = getTimeUntilDate({ day, month, year });

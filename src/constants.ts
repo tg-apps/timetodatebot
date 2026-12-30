@@ -1,11 +1,11 @@
 const COMMAND_LIST = `\
-/newyear - Новый год
-/christmas - Рождество
+/newyear - Новый год  
+/christmas - Рождество  
 /summer - Лето
 
 /birthday - День рождения
 
-/date - Любая дата
+/date - Любая дата  
 /customdate - Мои даты
 
 /help - Помощь

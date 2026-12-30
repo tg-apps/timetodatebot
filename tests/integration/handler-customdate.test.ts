@@ -75,6 +75,11 @@ describe("handle_customdate", () => {
       .insert(users)
       .values({ userId: 500, day: 1, month: 1 })
       .onConflictDoNothing();
+    // clear module-level pending state
+    await handle_customdate(commandContext());
+    replyPayloads = [];
+    editPayloads = [];
+    answered = [];
   });
 
   it("shows empty list with add button", async () => {
@@ -107,7 +112,7 @@ describe("handle_customdate", () => {
 
   it("supports add flow via button + text message", async () => {
     await handle_customdate_callback(callbackContext("cd:add"));
-    expect(editPayloads[0]!.text).toContain("Отправь дату сообщением");
+    expect(editPayloads[0]!.text).toContain("Ответь на это сообщение");
 
     const handled = await handle_customdate_text(textContext("1 6 Лето"));
     expect(handled).toBe(true);
@@ -330,5 +335,60 @@ describe("handle_customdate", () => {
     expect(view.text).toContain(
       "До Release \\*v1\\* \\[x\\] \\<tag\\> осталось",
     );
+  });
+
+  it("does not restore a cancelled pending action after a failed DB write", async () => {
+    await handle_customdate_callback(callbackContext("cd:add"));
+    const dbMutable = db as unknown as {
+      insert: typeof db.insert;
+    };
+    const originalInsert = dbMutable.insert.bind(db);
+    let rejectInsert: ((error: Error) => void) | undefined;
+    dbMutable.insert = (() => ({
+      values: () =>
+        new Promise((_, reject) => {
+          rejectInsert = reject;
+        }),
+    })) as unknown as typeof db.insert;
+
+    const pending = handle_customdate_text(textContext("1 6 Лето"));
+    await handle_customdate_callback(callbackContext("cd:list"));
+    rejectInsert?.(new Error("db down"));
+    await expect(pending).rejects.toThrow("db down");
+    dbMutable.insert = originalInsert;
+
+    const handled = await handle_customdate_text(textContext("2 7 Другое"));
+    expect(handled).toBe(false);
+    const rows = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    expect(rows).toHaveLength(0);
+  });
+
+  it("treats a non-4-digit third token as part of the name", async () => {
+    const ctx = commandContext();
+    ctx.match = "31 12 5 лет свадьбы";
+    await handle_customdate(ctx);
+    const rows = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.year).toBeNull();
+    expect(rows[0]!.name).toBe("5 лет свадьбы");
+  });
+
+  it("renders yearless Feb 29 countdown in non-leap years", async () => {
+    setNow(Temporal.ZonedDateTime.from("2026-04-15T00:00:00[UTC]"));
+    const ctx = commandContext();
+    ctx.match = "29 2";
+    await handle_customdate(ctx);
+    const [row] = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    if (!row) throw new Error("missing row");
+    await handle_customdate_callback(callbackContext(`cd:view:${row.id}`));
+    const view = editPayloads.at(-1);
+    if (!view) throw new Error("missing view");
+    expect(view.text).not.toContain("Некорректная дата");
   });
 });

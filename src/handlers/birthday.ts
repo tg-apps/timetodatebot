@@ -45,7 +45,7 @@ async function getBirthdayResponseFromInput(
 
   if (!args.success) {
     console.error(args.error);
-    return "Пример использования команды\n`/birthday 31 12`";
+    return "Пример использования команды  \n`/birthday 31 12`";
   }
 
   if (args.data.length == 2) {
@@ -58,7 +58,7 @@ async function getBirthdayResponseFromInput(
 
   const birthday = await getUserBirthday(userId);
   if (!birthday)
-    return "День рождения не установлен\nУстановите его командой `/birthday 31 12`";
+    return "День рождения не установлен  \nУстановите его командой `/birthday 31 12`";
   return getTimeUntilDate({ ...birthday, text: "твоего дня рождения" });
 }
 

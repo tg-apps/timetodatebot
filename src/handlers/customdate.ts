@@ -25,6 +25,7 @@ type PendingAction = { token: number } & (
 );
 
 const pendingActions = new Map<string, PendingAction>();
+const claimedTokens = new Map<string, number>();
 let nextActionToken = 0;
 
 function pendingKey(chatId: number, userId: number) {
@@ -41,8 +42,31 @@ function ownsPending(key: string, action: PendingAction) {
   return pendingActions.get(key)?.token === action.token;
 }
 
+function clearPending(key: string) {
+  pendingActions.delete(key);
+  claimedTokens.delete(key);
+}
+
+function setPending(key: string, action: PendingAction) {
+  pendingActions.set(key, action);
+  claimedTokens.delete(key);
+}
+
+function claimPending(key: string, action: PendingAction): boolean {
+  if (!ownsPending(key, action)) return false;
+  pendingActions.delete(key);
+  claimedTokens.set(key, action.token);
+  return true;
+}
+
 function restorePending(key: string, action: PendingAction) {
+  if (claimedTokens.get(key) !== action.token) return;
+  claimedTokens.delete(key);
   if (!pendingActions.has(key)) pendingActions.set(key, action);
+}
+
+function releaseClaim(key: string, action: PendingAction) {
+  if (claimedTokens.get(key) === action.token) claimedTokens.delete(key);
 }
 
 function formatDate(date: {
@@ -101,13 +125,20 @@ function parseDateInput(input: string): ParseResult {
   const numeric: number[] = [];
   let nameStart = 0;
   for (let i = 0; i < parts.length; i++) {
-    const n = Number(parts[i]);
-    if (Number.isInteger(n) && i < 3 && numeric.length === i) {
+    const raw = parts[i]!;
+    const n = Number(raw);
+    if (!Number.isInteger(n)) break;
+    if ((i === 0 || i === 1) && numeric.length === i) {
       numeric.push(n);
       nameStart = i + 1;
-    } else {
-      break;
+      continue;
     }
+    // Treat third token as year only when it is a 4-digit value.
+    if (i === 2 && numeric.length === 2 && /^\d{4}$/.test(raw)) {
+      numeric.push(n);
+      nameStart = i + 1;
+    }
+    break;
   }
 
   let result:
@@ -193,22 +224,22 @@ function cancelKeyboard() {
 }
 
 const USAGE_MESSAGE =
-  "Пример использования команды\n`/customdate 31 12`\n`/customdate 31 12 2030`\n`/customdate 31 12 2030 День события`\n\nИли отправь `/customdate` без аргументов, чтобы управлять датами кнопками.";
+  "Пример использования команды  \n`/customdate 31 12`  \n`/customdate 31 12 2030`  \n`/customdate 31 12 2030 День события`\n\nИли отправь `/customdate` без аргументов, чтобы управлять датами кнопками.";
 
 const INVALID_INPUT_MESSAGE =
-  "Не понял дату. Отправь в формате:\n`ДД ММ`\n`ДД ММ ГГГГ`\n`ДД ММ ГГГГ Название`\n\nИли нажми «Отмена».";
+  "Не понял дату. Ответь на это сообщение в формате:  \n`ДД ММ`  \n`ДД ММ ГГГГ`  \n`ДД ММ ГГГГ Название`\n\nИли нажми «Отмена».";
 
 const NAME_TOO_LONG_MESSAGE = `Название слишком длинное (максимум ${MAX_NAME_LENGTH} символов).`;
 
 const ADD_PROMPT =
-  "Отправь дату сообщением в формате:\n`ДД ММ`\n`ДД ММ ГГГГ`\n`ДД ММ ГГГГ Название`\n\nНапример: `31 12 2030 Новый проект`";
+  "Ответь на это сообщение датой в формате:  \n`ДД ММ`  \n`ДД ММ ГГГГ`  \n`ДД ММ ГГГГ Название`\n\nНапример: `31 12 2030 Новый проект`";
 
 async function listText(userId: number) {
   const dates = await getUserDates(userId);
   if (dates.length === 0) {
     return {
       markdown:
-        "У тебя пока нет сохранённых дат.\n\nНажми «Добавить дату» или отправь команду:\n`/customdate 31 12` или `/customdate 31 12 2030 Название`",
+        "У тебя пока нет сохранённых дат.\n\nНажми «Добавить дату» или отправь команду:  \n`/customdate 31 12` или `/customdate 31 12 2030 Название`",
       keyboard: new InlineKeyboard().text("➕ Добавить дату", "cd:add"),
     };
   }
@@ -230,7 +261,7 @@ export async function handle_customdate(
 ) {
   const userId = context.from.id;
   const chatId = context.chat.id;
-  pendingActions.delete(pendingKey(chatId, userId));
+  clearPending(pendingKey(chatId, userId));
   const input = context.match.trim();
 
   // Backward-compatible quick add: /customdate 31 12 [2030] [name...]
@@ -306,7 +337,7 @@ export async function handle_customdate_callback(
   };
 
   if (data === "cd:list") {
-    pendingActions.delete(key);
+    clearPending(key);
     const view = await listText(userId);
     await editOrReply(view.markdown, view.keyboard);
     await answer();
@@ -315,11 +346,11 @@ export async function handle_customdate_callback(
 
   if (data === "cd:add") {
     const action = newPendingAction({ type: "add" });
-    pendingActions.set(key, action);
+    setPending(key, action);
     try {
       await editOrReply(ADD_PROMPT, cancelKeyboard());
     } catch {
-      if (ownsPending(key, action)) pendingActions.delete(key);
+      if (ownsPending(key, action)) clearPending(key);
     }
     await answer();
     return;
@@ -356,14 +387,14 @@ export async function handle_customdate_callback(
       return;
     }
     const action = newPendingAction({ type: "edit", id });
-    pendingActions.set(key, action);
+    setPending(key, action);
     const prompt =
-      `Редактирование: **${escapeRich(dateLabel(date))}**\n\nОтправь новую дату сообщением в формате:\n` +
-      "`ДД ММ`\n`ДД ММ ГГГГ`\n`ДД ММ ГГГГ Название`";
+      `Редактирование: **${escapeRich(dateLabel(date))}**\n\nОтправь новую дату ответом на это сообщение в формате:  \n` +
+      "`ДД ММ`  \n`ДД ММ ГГГГ`  \n`ДД ММ ГГГГ Название`";
     try {
       await editOrReply(prompt, cancelKeyboard());
     } catch {
-      if (ownsPending(key, action)) pendingActions.delete(key);
+      if (ownsPending(key, action)) clearPending(key);
     }
     await answer();
     return;
@@ -422,7 +453,7 @@ export async function handle_customdate_text(
   const text = message.text.trim();
   if (text.startsWith("/")) {
     // let commands take over; clear pending to avoid confusion
-    pendingActions.delete(key);
+    clearPending(key);
     return false;
   }
 
@@ -442,8 +473,8 @@ export async function handle_customdate_text(
 
   const { day, month, year, name } = parsed.data;
 
-  // Claim before awaiting any DB call so concurrent updates cannot consume the same action.
-  pendingActions.delete(key);
+  // Claim before awaiting any DB call so concurrent updates/cancellations cannot consume the same action.
+  if (!claimPending(key, pending)) return false;
 
   if (pending.type === "add") {
     try {
@@ -458,6 +489,7 @@ export async function handle_customdate_text(
       restorePending(key, pending);
       throw error;
     }
+    releaseClaim(key, pending);
     const formattedDate = formatDate({ day, month, year });
     const label = formattedDateLabel(name, formattedDate);
     const view = await listText(userId);
@@ -492,6 +524,7 @@ export async function handle_customdate_text(
     restorePending(key, pending);
     throw error;
   }
+  releaseClaim(key, pending);
 
   const view = await listText(userId);
   const label = updated
