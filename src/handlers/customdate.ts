@@ -193,6 +193,28 @@ async function getUserDatesCount(userId: number): Promise<number> {
   return rows.length;
 }
 
+const addLocks = new Map<number, Promise<void>>();
+
+async function withAddLock<T>(
+  userId: number,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const prev = addLocks.get(userId) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const queued = prev.then(() => current);
+  addLocks.set(userId, queued);
+  await prev.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (addLocks.get(userId) === queued) addLocks.delete(userId);
+  }
+}
+
 async function getUserDate(
   userId: number,
   id: number,
@@ -288,18 +310,22 @@ export async function handle_customdate(
     }
 
     const { day, month, year, name } = parsed.data;
-    const count = await getUserDatesCount(userId);
-    if (count >= MAX_DATES_PER_USER) {
+    const inserted = await withAddLock(userId, async () => {
+      const count = await getUserDatesCount(userId);
+      if (count >= MAX_DATES_PER_USER) return false;
+      await db.insert(customDates).values({
+        userId,
+        day,
+        month,
+        year: year ?? null,
+        name: name ?? null,
+      });
+      return true;
+    });
+    if (!inserted) {
       await context.replyWithRichMessage({ markdown: TOO_MANY_DATES_MESSAGE });
       return;
     }
-    await db.insert(customDates).values({
-      userId,
-      day,
-      month,
-      year: year ?? null,
-      name: name ?? null,
-    });
 
     const formattedDate = formatDate({ day, month, year });
     const label = formattedDateLabel(name, formattedDate);
@@ -360,8 +386,21 @@ export async function handle_customdate_callback(
   }
 
   if (data === "cd:add") {
-    const count = await getUserDatesCount(userId);
+    const action = newPendingAction({ type: "add" });
+    setPending(key, action);
+    let count: number;
+    try {
+      count = await getUserDatesCount(userId);
+    } catch (error) {
+      if (ownsPending(key, action)) clearPending(key);
+      throw error;
+    }
+    if (!ownsPending(key, action)) {
+      await answer();
+      return;
+    }
     if (count >= MAX_DATES_PER_USER) {
+      if (ownsPending(key, action)) clearPending(key);
       await answer("Слишком много дат");
       await editOrReply(
         TOO_MANY_DATES_MESSAGE,
@@ -369,8 +408,6 @@ export async function handle_customdate_callback(
       );
       return;
     }
-    const action = newPendingAction({ type: "add" });
-    setPending(key, action);
     try {
       await editOrReply(ADD_PROMPT, cancelKeyboard());
     } catch {
@@ -512,27 +549,32 @@ export async function handle_customdate_text(
   if (!claimPending(key, pending)) return false;
 
   if (pending.type === "add") {
+    let inserted = false;
     try {
-      const count = await getUserDatesCount(userId);
-      if (count >= MAX_DATES_PER_USER) {
-        releaseClaim(key, pending);
-        const view = await listText(userId);
-        await context.replyWithRichMessage(
-          { markdown: `${TOO_MANY_DATES_MESSAGE}\n\n${view.markdown}` },
-          { reply_markup: view.keyboard },
-        );
+      inserted = await withAddLock(userId, async () => {
+        const count = await getUserDatesCount(userId);
+        if (count >= MAX_DATES_PER_USER) return false;
+        await db.insert(customDates).values({
+          userId,
+          day,
+          month,
+          year: year ?? null,
+          name: name ?? null,
+        });
         return true;
-      }
-      await db.insert(customDates).values({
-        userId,
-        day,
-        month,
-        year: year ?? null,
-        name: name ?? null,
       });
     } catch (error) {
       restorePending(key, pending);
       throw error;
+    }
+    if (!inserted) {
+      releaseClaim(key, pending);
+      const view = await listText(userId);
+      await context.replyWithRichMessage(
+        { markdown: `${TOO_MANY_DATES_MESSAGE}\n\n${view.markdown}` },
+        { reply_markup: view.keyboard },
+      );
+      return true;
     }
     releaseClaim(key, pending);
     const formattedDate = formatDate({ day, month, year });

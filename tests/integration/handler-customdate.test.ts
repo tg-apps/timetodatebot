@@ -417,6 +417,27 @@ describe("handle_customdate", () => {
     expect(rows).toHaveLength(100);
   });
 
+  it("enforces the date limit atomically across concurrent adds", async () => {
+    for (let i = 0; i < 99; i++) {
+      await db.insert(customDates).values({
+        userId: 500,
+        day: 1,
+        month: 1,
+        year: 2000 + i,
+        name: `d${i}`,
+      });
+    }
+    const a = commandContext();
+    a.match = "2 2 2031 A";
+    const b = commandContext();
+    b.match = "3 3 2032 B";
+    await Promise.all([handle_customdate(a), handle_customdate(b)]);
+    const rows = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    expect(rows).toHaveLength(100);
+  });
+
   it("does not revive a cancelled edit prompt after a slow lookup", async () => {
     await db
       .insert(customDates)
