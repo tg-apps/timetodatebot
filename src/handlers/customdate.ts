@@ -9,6 +9,7 @@ import { getTimeUntilDate } from "#utils";
 
 const MAX_NAME_LENGTH = 48;
 const MAX_BUTTON_TEXT_LENGTH = 64;
+const MAX_DATES_PER_USER = 100;
 
 type CustomDate = {
   id: number;
@@ -184,6 +185,14 @@ async function getUserDates(userId: number): Promise<CustomDate[]> {
   });
 }
 
+async function getUserDatesCount(userId: number): Promise<number> {
+  const rows = await db.query.customDates.findMany({
+    where: (t, { eq }) => eq(t.userId, userId),
+    columns: { id: true },
+  });
+  return rows.length;
+}
+
 async function getUserDate(
   userId: number,
   id: number,
@@ -230,6 +239,7 @@ const INVALID_INPUT_MESSAGE =
   "Не понял дату. Ответь на это сообщение в формате:  \n`ДД ММ`  \n`ДД ММ ГГГГ`  \n`ДД ММ ГГГГ Название`\n\nИли нажми «Отмена».";
 
 const NAME_TOO_LONG_MESSAGE = `Название слишком длинное (максимум ${MAX_NAME_LENGTH} символов).`;
+const TOO_MANY_DATES_MESSAGE = `Можно сохранить не больше ${MAX_DATES_PER_USER} дат. Удали лишние, чтобы добавить новую.`;
 
 const ADD_PROMPT =
   "Ответь на это сообщение датой в формате:  \n`ДД ММ`  \n`ДД ММ ГГГГ`  \n`ДД ММ ГГГГ Название`\n\nНапример: `31 12 2030 Новый проект`";
@@ -278,6 +288,11 @@ export async function handle_customdate(
     }
 
     const { day, month, year, name } = parsed.data;
+    const count = await getUserDatesCount(userId);
+    if (count >= MAX_DATES_PER_USER) {
+      await context.replyWithRichMessage({ markdown: TOO_MANY_DATES_MESSAGE });
+      return;
+    }
     await db.insert(customDates).values({
       userId,
       day,
@@ -345,6 +360,15 @@ export async function handle_customdate_callback(
   }
 
   if (data === "cd:add") {
+    const count = await getUserDatesCount(userId);
+    if (count >= MAX_DATES_PER_USER) {
+      await answer("Слишком много дат");
+      await editOrReply(
+        TOO_MANY_DATES_MESSAGE,
+        (await listText(userId)).keyboard,
+      );
+      return;
+    }
     const action = newPendingAction({ type: "add" });
     setPending(key, action);
     try {
@@ -381,13 +405,24 @@ export async function handle_customdate_callback(
   if (data.startsWith("cd:edit:")) {
     const id = Number(data.slice("cd:edit:".length));
     if (!Number.isInteger(id)) return answer("Некорректная дата");
-    const date = await getUserDate(userId, id);
+    const action = newPendingAction({ type: "edit", id });
+    setPending(key, action);
+    let date: CustomDate | null;
+    try {
+      date = await getUserDate(userId, id);
+    } catch (error) {
+      if (ownsPending(key, action)) clearPending(key);
+      throw error;
+    }
+    if (!ownsPending(key, action)) {
+      await answer();
+      return;
+    }
     if (!date) {
+      if (ownsPending(key, action)) clearPending(key);
       await answer("Дата не найдена");
       return;
     }
-    const action = newPendingAction({ type: "edit", id });
-    setPending(key, action);
     const prompt =
       `Редактирование: **${escapeRich(dateLabel(date))}**\n\nОтправь новую дату ответом на это сообщение в формате:  \n` +
       "`ДД ММ`  \n`ДД ММ ГГГГ`  \n`ДД ММ ГГГГ Название`";
@@ -478,6 +513,16 @@ export async function handle_customdate_text(
 
   if (pending.type === "add") {
     try {
+      const count = await getUserDatesCount(userId);
+      if (count >= MAX_DATES_PER_USER) {
+        releaseClaim(key, pending);
+        const view = await listText(userId);
+        await context.replyWithRichMessage(
+          { markdown: `${TOO_MANY_DATES_MESSAGE}\n\n${view.markdown}` },
+          { reply_markup: view.keyboard },
+        );
+        return true;
+      }
       await db.insert(customDates).values({
         userId,
         day,

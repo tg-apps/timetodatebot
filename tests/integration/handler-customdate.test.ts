@@ -391,4 +391,66 @@ describe("handle_customdate", () => {
     if (!view) throw new Error("missing view");
     expect(view.text).not.toContain("Некорректная дата");
   });
+
+  it("enforces a per-user date limit", async () => {
+    for (let i = 0; i < 100; i++) {
+      await db.insert(customDates).values({
+        userId: 500,
+        day: 1,
+        month: 1,
+        year: 2000 + i,
+        name: `d${i}`,
+      });
+    }
+    const cmdCtx = commandContext();
+    cmdCtx.match = "2 2 2031 extra";
+    await handle_customdate(cmdCtx);
+    expect(replyPayloads[0]!.text).toContain("не больше 100");
+
+    await handle_customdate_callback(callbackContext("cd:add"));
+    const lastEdit = editPayloads.at(-1);
+    expect(lastEdit?.text).toContain("не больше 100");
+
+    const rows = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    expect(rows).toHaveLength(100);
+  });
+
+  it("does not revive a cancelled edit prompt after a slow lookup", async () => {
+    await db
+      .insert(customDates)
+      .values({ userId: 500, day: 1, month: 1, year: 2030, name: "Старое" });
+    const [row] = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    if (!row) throw new Error("missing row");
+
+    const customDatesQuery = db.query.customDates as unknown as {
+      findFirst: (...args: unknown[]) => Promise<unknown>;
+    };
+    const originalFindFirst = customDatesQuery.findFirst.bind(
+      db.query.customDates,
+    );
+    let resolveLookup: ((value: unknown) => void) | undefined;
+    customDatesQuery.findFirst = () =>
+      new Promise((resolve) => {
+        resolveLookup = resolve;
+      });
+
+    const callbackPromise = handle_customdate_callback(
+      callbackContext(`cd:edit:${row.id}`),
+    );
+    await handle_customdate_callback(callbackContext("cd:list"));
+    resolveLookup?.(row);
+    await callbackPromise;
+    customDatesQuery.findFirst = originalFindFirst;
+
+    const handled = await handle_customdate_text(textContext("2 2 2031 Новое"));
+    expect(handled).toBe(false);
+    const unchanged = await db.query.customDates.findFirst({
+      where: (t, { eq }) => eq(t.id, row.id),
+    });
+    expect(unchanged?.name).toBe("Старое");
+  });
 });
