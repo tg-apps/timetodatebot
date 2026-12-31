@@ -20,8 +20,8 @@ describe("handle_newyear", () => {
   let capturedReply: string | undefined;
 
   const mockContext = {
-    reply: mock(async (text: string) => {
-      capturedReply = text;
+    replyWithRichMessage: mock(async (rich: { markdown: string }) => {
+      capturedReply = rich.markdown;
     }),
   } as unknown as CommandContext<Context>;
 
@@ -37,8 +37,8 @@ describe("handle_christmas", () => {
   let capturedReply: string | undefined;
 
   const mockContext = {
-    reply: mock(async (text: string) => {
-      capturedReply = text;
+    replyWithRichMessage: mock(async (rich: { markdown: string }) => {
+      capturedReply = rich.markdown;
     }),
   } as unknown as CommandContext<Context>;
 
@@ -54,8 +54,8 @@ describe("handle_summer", () => {
   let capturedReply: string | undefined;
 
   const mockContext = {
-    reply: mock(async (text: string) => {
-      capturedReply = text;
+    replyWithRichMessage: mock(async (rich: { markdown: string }) => {
+      capturedReply = rich.markdown;
     }),
   } as unknown as CommandContext<Context>;
 
@@ -71,8 +71,8 @@ describe("handle_start", () => {
   let capturedReply: string | undefined;
 
   const mockContext = {
-    reply: mock(async (text: string) => {
-      capturedReply = text;
+    replyWithRichMessage: mock(async (rich: { markdown: string }) => {
+      capturedReply = rich.markdown;
     }),
   } as unknown as CommandContext<Context>;
 
@@ -87,8 +87,8 @@ describe("handle_help", () => {
   let capturedReply: string | undefined;
 
   const mockContext = {
-    reply: mock(async (text: string) => {
-      capturedReply = text;
+    replyWithRichMessage: mock(async (rich: { markdown: string }) => {
+      capturedReply = rich.markdown;
     }),
   } as unknown as CommandContext<Context>;
 

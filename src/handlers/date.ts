@@ -13,7 +13,7 @@ export function getDateResponseFromContext(input: string) {
     input,
   });
   if (!args.success) {
-    return "Пример использования команды\n`/date 31 12`";
+    return "Пример использования команды  \n`/date 31 12`";
   }
   const [day, month, year] = args.data;
   const response = getTimeUntilDate({ day, month, year });
@@ -22,5 +22,5 @@ export function getDateResponseFromContext(input: string) {
 
 export async function handle_date(context: CommandContext<Context>) {
   const response = getDateResponseFromContext(context.match);
-  await context.reply(response, { parse_mode: "MarkdownV2" });
+  await context.replyWithRichMessage({ markdown: response });
 }

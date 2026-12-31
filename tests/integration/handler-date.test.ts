@@ -10,8 +10,8 @@ describe("handle_date", () => {
   let capturedReply: string | undefined;
 
   const mockContext = {
-    reply: mock(async (text: string) => {
-      capturedReply = text;
+    replyWithRichMessage: mock(async (rich: { markdown: string }) => {
+      capturedReply = rich.markdown;
     }),
   } as unknown as CommandContext<Context>;
 

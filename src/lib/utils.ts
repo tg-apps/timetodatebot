@@ -43,7 +43,7 @@ function formatOutput({
   text ??= `\`${dateStr}\``;
   const isPast = duration.sign < 0;
   const label = isPast ? `${text} наступило` : `До ${text} осталось`;
-  const output = `${label}\n\n${lines.join("\n")}\n\n${totals.join("\n")}`;
+  const output = `${label}\n\n${lines.join("  \n")}\n\n${totals.join("  \n")}`;
 
   return isPast ? `${output}\n\nназад` : output;
 }
@@ -55,7 +55,17 @@ function getTimeUntilDate(
   try {
     const { day, month, text } = opts;
     const year = opts.year ?? getTargetYear(now.toPlainDate(), { day, month });
-    const date = new Temporal.PlainDate(year, month, day);
+    let date: Temporal.PlainDate;
+    try {
+      date = new Temporal.PlainDate(year, month, day);
+    } catch {
+      // Annual Feb 29 falls back to Feb 28 in non-leap years.
+      if (opts.year == null && month === 2 && day === 29) {
+        date = new Temporal.PlainDate(year, 2, 28);
+      } else {
+        throw new Error("invalid date");
+      }
+    }
     const duration = getTimeDifference(now, date);
     return formatOutput({ date, duration, now, text });
   } catch {
