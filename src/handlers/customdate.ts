@@ -106,6 +106,8 @@ function sliceAfterTokens(input: string, count: number): string {
     while (i < input.length && !isSep(input[i]!)) i++;
     seen++;
   }
+  // Consume separators between numeric prefix and name, but preserve underscores inside the name.
+  while (i < input.length && isSep(input[i]!)) i++;
   return input.slice(i).trim();
 }
 

@@ -384,6 +384,17 @@ describe("handle_customdate", () => {
     expect(rows[0]!.name).toBe("5 лет свадьбы");
   });
 
+  it("strips underscore separators before the name but keeps inner underscores", async () => {
+    const ctx = commandContext();
+    ctx.match = "31_12_2030_Name_here";
+    await handle_customdate(ctx);
+    const rows = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.name).toBe("Name_here");
+  });
+
   it("renders yearless Feb 29 countdown in non-leap years", async () => {
     setNow(Temporal.ZonedDateTime.from("2026-04-15T00:00:00[UTC]"));
     const ctx = commandContext();
