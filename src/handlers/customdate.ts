@@ -519,15 +519,15 @@ export async function handle_customdate_text(
     return false;
   const userId = from.id;
   const key = pendingKey(chat.id, userId);
-  const pending = pendingActions.get(key);
-  if (!pending) return false;
-
   const text = message.text.trim();
   if (text.startsWith("/")) {
-    // let commands take over; clear pending to avoid confusion
+    // let commands take over; clear pending/claimed action to avoid confusion
     clearPending(key);
     return false;
   }
+
+  const pending = pendingActions.get(key);
+  if (!pending) return false;
 
   const parsed = parseDateInput(text);
   if (!parsed.ok) {

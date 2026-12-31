@@ -267,8 +267,13 @@ describe("handle_customdate", () => {
 
   it("does not reinstate pending input cancelled while the prompt was pending", async () => {
     let rejectEdit: ((error: Error) => void) | undefined;
+    let editStarted!: () => void;
+    const editStartedPromise = new Promise<void>((resolve) => {
+      editStarted = resolve;
+    });
     const slowContext = callbackContext("cd:add");
     slowContext.editMessageText = mock(async () => {
+      editStarted();
       await new Promise<void>((_, reject) => {
         rejectEdit = reject;
       });
@@ -279,8 +284,10 @@ describe("handle_customdate", () => {
     });
 
     const promptPromise = handle_customdate_callback(slowContext);
+    await editStartedPromise;
     // Cancel pending input with /customdate before the prompt resolves.
     await handle_customdate(commandContext());
+    expect(rejectEdit).toBeDefined();
     rejectEdit?.(new Error("edit failed"));
     await promptPromise;
 
@@ -436,6 +443,41 @@ describe("handle_customdate", () => {
       where: (t, { eq }) => eq(t.userId, 500),
     });
     expect(rows).toHaveLength(100);
+  });
+
+  it("does not revive a claimed add after a slash command during DB failure", async () => {
+    await handle_customdate_callback(callbackContext("cd:add"));
+    const dbMutable = db as unknown as {
+      insert: typeof db.insert;
+    };
+    const originalInsert = dbMutable.insert.bind(db);
+    let rejectInsert: ((error: Error) => void) | undefined;
+    dbMutable.insert = (() => ({
+      values: () =>
+        new Promise((_, reject) => {
+          rejectInsert = reject;
+        }),
+    })) as unknown as typeof db.insert;
+
+    try {
+      const pending = handle_customdate_text(textContext("1 6 Лето"));
+      // let the handler claim the action and reach the insert
+      await new Promise((r) => setTimeout(r, 20));
+      const handledCommand = await handle_customdate_text(textContext("/help"));
+      expect(handledCommand).toBe(false);
+      expect(rejectInsert).toBeDefined();
+      rejectInsert?.(new Error("db down"));
+      await expect(pending).rejects.toThrow("db down");
+    } finally {
+      dbMutable.insert = originalInsert;
+    }
+
+    const handled = await handle_customdate_text(textContext("2 7 Другое"));
+    expect(handled).toBe(false);
+    const rows = await db.query.customDates.findMany({
+      where: (t, { eq }) => eq(t.userId, 500),
+    });
+    expect(rows).toHaveLength(0);
   });
 
   it("does not revive a cancelled edit prompt after a slow lookup", async () => {
